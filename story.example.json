@@ -1,0 +1,26 @@
+{
+  "brand": "ME=",
+  "theme": "editorial",
+  "slides": [
+    {
+      "kind": "hook",
+      "headline": "카드뉴스를 기획하는 방법",
+      "body": "이 파일은 디자인 확인용 예시입니다."
+    },
+    {
+      "kind": "context",
+      "headline": "먼저 주제를 정리하세요",
+      "body": "독자가 궁금해할 질문을 하나 선택합니다."
+    },
+    {
+      "kind": "checklist",
+      "headline": "발행 전 확인",
+      "body": "문구와 출처를 검토하고 글자가 잘리지 않는지 확인합니다."
+    },
+    {
+      "kind": "cta",
+      "headline": "다음 제작에 활용하기",
+      "body": "필요한 문구로 바꾸어 사용하세요."
+    }
+  ]
+}
