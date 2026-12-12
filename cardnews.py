@@ -53,25 +53,32 @@ def validate(raw):
     if not isinstance(raw, dict):
         raise ValueError("Story must be a JSON object")
     theme = raw.get("theme", "editorial")
-    if theme not in THEMES:
+    if not isinstance(theme, str) or theme not in THEMES:
         raise ValueError("Unknown theme")
-    brand = checked_text(raw.get("brand", "CREATOR"), "brand", 24)
+    accent = raw.get("accent", THEMES[theme]["accent"])
+    if not isinstance(accent, str) or not re.fullmatch(r"#?[0-9a-fA-F]{6}", accent):
+        raise ValueError("Accent must be a six-digit hex color")
+    accent = "#" + accent.lstrip("#").upper()
+    brand = checked_text(raw.get("brand", "CREATOR"), "brand", 32)
     slides = raw.get("slides")
     if not isinstance(slides, list) or not 3 <= len(slides) <= 10:
         raise ValueError("Provide 3 to 10 slides (tool limit)")
     result = []
     for index, slide in enumerate(slides, 1):
-        if not isinstance(slide, dict) or slide.get("kind") not in KINDS:
+        if not isinstance(slide, dict) or not isinstance(slide.get("kind"), str) or slide.get("kind") not in KINDS:
             raise ValueError(f"Slide {index}: invalid kind")
         headline = checked_text(slide.get("headline"), "headline", 90)
         body = checked_text(slide.get("body", ""), "body", 280, False)
         source = checked_text(slide.get("source", ""), "source", 150, False)
-        if len(wrap(headline, 22)) > 4 or len(wrap(body, 34)) > 10 or len(wrap(source, 70)) > 3:
+        highlight = checked_text(slide.get("highlight", ""), "highlight", 24, False)
+        if len(highlight.splitlines()) > 1:
+            raise ValueError(f"Slide {index}: highlight must be a single line")
+        if len(wrap(headline, 22)) > 4 or len(wrap(body, 34)) > (7 if highlight else 10) or len(wrap(source, 70)) > 3:
             raise ValueError(f"Slide {index}: shorten text to fit layout")
-        result.append({"kind":slide["kind"], "headline":headline,"body":body,"source":source})
+        result.append({"kind":slide["kind"], "headline":headline,"body":body,"source":source,"highlight":highlight})
     if result[0]["kind"] != "hook" or result[-1]["kind"] != "cta":
         raise ValueError("First slide must be hook and last slide must be cta")
-    return {"theme":theme, "brand":brand,"slides":result}
+    return {"theme":theme, "accent":accent, "brand":brand,"slides":result}
 
 
 def svg_text(lines, x, y, font_size, spacing, color, weight="normal"):
@@ -82,15 +89,20 @@ def svg_text(lines, x, y, font_size, spacing, color, weight="normal"):
 
 
 def render_slide(story, slide, index):
-    t = THEMES[story["theme"]]
+    t = dict(THEMES[story["theme"]], accent=story.get("accent", THEMES[story["theme"]]["accent"]))
+    # Accent is decorative; body and section labels use the theme's readable ink.
+    highlight = slide.get("highlight", "")
+    highlight_size = min(48, 1600 // max(1, width(highlight)))
+    brand_size = min(36, 1400 // max(1, width(story["brand"])))
     total = len(story["slides"])
     parts = ['<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350">',
              f'<rect width="1080" height="1350" fill="{t["bg"]}"/>',
              '<g font-family="Noto Sans KR, Apple SD Gothic Neo, Arial, sans-serif">',
-             svg_text([story["brand"]], 80, 105, 36, 46, t["fg"], "bold"),
-             svg_text([slide["kind"].upper()],80,195,32,42,t["accent"],"bold"),
+             svg_text([story["brand"]], 80, 105, brand_size, 46, t["fg"], "bold"),
+             svg_text([slide["kind"].upper()],80,195,32,42,t["fg"],"bold"),
              svg_text(wrap(slide["headline"],22),80,305,72,86,t["fg"],"bold"),
              svg_text(wrap(slide["body"],34),80,685,43,53,t["fg"]),
+             (f'<rect x="80" y="1060" width="6" height="90" fill="{t["accent"]}"/>' + svg_text([highlight], 110, 1120, highlight_size, 52, t["fg"], "bold")) if highlight else "",
              svg_text(wrap(slide["source"],70),80,1220,22,27,t["muted"]),
              f'<rect x="80" y="1310" width="{920*index/total:.1f}" height="6" fill="{t["accent"]}"/>',
              svg_text([f"{index:02d} / {total:02d}"],870,105,26,36,t["muted"]),
@@ -122,6 +134,29 @@ class Tests(unittest.TestCase):
         svg = render_slide(s,s["slides"][0],1)
         self.assertIn("&lt;첫 장&gt;",svg)
         self.assertIn('width="1080"',svg)
+    def test_custom_accent_and_highlight_survive(self):
+        sample = self.sample()
+        sample["accent"] = "#F02C41"
+        sample["brand"] = "A" * 32
+        sample["slides"][1]["highlight"] = "5.00배"
+        s = validate(sample)
+        self.assertEqual(s["accent"], "#F02C41")
+        self.assertEqual(s["slides"][1]["highlight"], "5.00배")
+        svg = render_slide(s, s["slides"][1], 2)
+        self.assertIn("5.00배", svg)
+        self.assertIn("#F02C41", svg)
+        import xml.etree.ElementTree as ET
+        ET.fromstring(svg)
+    def test_invalid_types_and_colors(self):
+        for key, value in (("theme", []), ("accent", "red;"), ("accent", {})):
+            sample = self.sample()
+            sample[key] = value
+            with self.assertRaises(ValueError):
+                validate(sample)
+        sample = self.sample()
+        sample["slides"][1]["kind"] = []
+        with self.assertRaises(ValueError):
+            validate(sample)
     def test_bad_order(self):
         s = self.sample()
         s["slides"][0]["kind"]="insight"
