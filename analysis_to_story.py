@@ -11,12 +11,14 @@ from pathlib import Path
 
 
 def number(v):
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 2**53-1 and math.isfinite(v)
 
 
 def story_from_report(report, post_id, brand="YOUR BRAND", account=None, platform=None):
+    if not isinstance(report, dict):
+        raise ValueError("Analysis report must be an object")
     posts = report.get("posts")
-    if not isinstance(posts, list):
+    if not isinstance(posts, list) or not all(isinstance(p, dict) for p in posts):
         raise ValueError("Invalid analysis report")
     matches = [p for p in posts if str(p.get("post_id")) == str(post_id)
                and (account is None or p.get("account") == account)
@@ -24,10 +26,11 @@ def story_from_report(report, post_id, brand="YOUR BRAND", account=None, platfor
     if len(matches) != 1:
         raise ValueError("Select exactly one record using post ID, account and platform")
     p = matches[0]
-    source = str(p.get("source") or "").strip()
-    if not source:
+    source = p.get("source")
+    if not isinstance(source, str) or not source.strip():
         raise ValueError("Selected record has no source")
-    if source == "synthetic_test_only":
+    source = source.strip()
+    if source.casefold() == "synthetic_test_only":
         raise ValueError("Synthetic tests cannot be converted into performance claims")
     note = ("입력 출처: " + source + " / " + str(p.get("observed_at", "")))[:150]
     metric = p.get("comparison_metric")
@@ -37,7 +40,11 @@ def story_from_report(report, post_id, brand="YOUR BRAND", account=None, platfor
     value = p.get(metric)
     if not number(value):
         raise ValueError("Selected post has no valid measured metric")
-    rates = p.get("rates") or {}
+    rates = p.get("rates")
+    if rates is None:
+        rates = {}
+    if not isinstance(rates, dict):
+        raise ValueError("Rates must be an object")
     rate_lines = []
     for key, label in (("saves", "저장"), ("shares", "공유")):
         v = rates.get(key)
@@ -45,7 +52,9 @@ def story_from_report(report, post_id, brand="YOUR BRAND", account=None, platfor
     multiple = p.get("relative_multiple")
     baseline = p.get("baseline_median")
     peers = p.get("peer_count")
-    if number(multiple) and number(baseline) and baseline > 0 and number(peers):
+    if number(multiple) and number(baseline) and baseline > 0 and number(peers) and peers >= 1 and peers == int(peers):
+        if not math.isclose(multiple, value / baseline, rel_tol=0, abs_tol=0.00000051):
+            raise ValueError("Relative multiple does not match measured value and baseline")
         relative = f"{multiple:.2f}배"
         comparison = f"{name} {value:,.0f} / 비교 중앙값 {baseline:,.0f}\n비교 게시물 {peers:.0f}개"
     else:
