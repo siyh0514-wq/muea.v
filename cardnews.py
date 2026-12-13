@@ -44,7 +44,7 @@ def checked_text(value, name, max_chars, required=True):
     if (required and not value) or len(value) > max_chars:
         raise ValueError(name + " length invalid")
     # XML 1.0 excludes most ASCII control characters.
-    if any(ord(c) < 32 and c not in "\n\t\r" for c in value):
+    if any(not (ord(c) in (9, 10, 13) or 0x20 <= ord(c) <= 0xD7FF or 0xE000 <= ord(c) <= 0xFFFD or 0x10000 <= ord(c) <= 0x10FFFF) for c in value):
         raise ValueError(name + " contains invalid control characters")
     return value
 
@@ -176,16 +176,24 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("story",nargs="?")
     p.add_argument("output",nargs="?")
-    p.add_argument("--self-test",action="store_true")
+    modes=p.add_mutually_exclusive_group()
+    modes.add_argument("--self-test",action="store_true")
+    modes.add_argument("--validate",action="store_true",help="Validate story without creating output")
     args=p.parse_args()
     if args.self_test:
         result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(Tests))
         return 0 if result.wasSuccessful() else 1
-    if not args.story or not args.output:
-        p.error("Story JSON and new output directory required")
+    if not args.story or (not args.validate and not args.output):
+        p.error("Story JSON and new output directory required (output optional with --validate)")
+    if args.validate and args.output:
+        p.error("--validate does not accept an output directory")
     try:
         raw=json.loads(Path(args.story).read_text(encoding="utf-8-sig"))
-        print(json.dumps(build(raw,args.output),ensure_ascii=False))
+        if args.validate:
+            story=validate(raw)
+            print(json.dumps({"status":"valid","count":len(story["slides"]),"theme":story["theme"]},ensure_ascii=False))
+        else:
+            print(json.dumps(build(raw,args.output),ensure_ascii=False))
     except (OSError,ValueError,TypeError) as exc:
         p.exit(1,f"Error: {exc}\n")
     return 0
